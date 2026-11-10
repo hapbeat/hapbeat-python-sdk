@@ -34,11 +34,22 @@ Confirm the device actually buzzes. Only then proceed.
 # bump version in pyproject.toml (e.g. 0.1.0)
 git commit -am "release: v0.1.0"
 git tag v0.1.0
-git push origin master --tags
+git push origin master
+git push origin v0.1.0
 ```
 
 The tag push runs the `publish.yml` workflow: it runs `pytest` (gate), builds,
 and publishes to PyPI via OIDC. A `vX.Y.Z-rcN` / `aN` tag goes to TestPyPI.
+
+Push the tag by name, separately from the branch. Do not use `git push --tags`:
+it sends every local tag, and GitHub creates no push event (so `publish.yml`
+does not start) when more than three tags arrive in one push
+([GitHub Docs](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#push)).
+If the workflow did not start for a tag, run it by hand:
+
+```bash
+gh workflow run publish.yml --repo hapbeat/hapbeat-python-sdk --ref v0.1.0 -f target=pypi
+```
 
 ### Manual fallback
 
