@@ -41,8 +41,8 @@ git push origin v0.1.0
 The tag push runs the `publish.yml` workflow: it runs `pytest` (gate), builds,
 and publishes to PyPI via OIDC. A `vX.Y.Z-rcN` / `aN` tag goes to TestPyPI.
 
-Push the tag by name, separately from the branch. Do not use `git push --tags`:
-it sends every local tag, and GitHub creates no push event (so `publish.yml`
+Push the tag by name, separately from the branch, and never with the `--tags`
+option: it sends every local tag, and GitHub creates no push event (so `publish.yml`
 does not start) when more than three tags arrive in one push
 ([GitHub Docs](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#push)).
 If the workflow did not start for a tag, run it by hand:
