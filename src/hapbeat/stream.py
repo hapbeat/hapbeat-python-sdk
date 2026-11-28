@@ -28,6 +28,7 @@ import threading
 import time
 import uuid
 from array import array
+from collections import deque
 from dataclasses import dataclass, field
 from typing import Callable, Optional, Protocol, Union
 
@@ -77,6 +78,14 @@ OWN_GAP_RESTART = 3.0
 # 32 ms plus packets in flight) restarts the session from that point instead of
 # joining behind the queue.
 RESPLICE_MIN_QUEUED = 0.04
+# Playback rate (sdk-multi-stream.md §5.11): source PCM is read at a
+# fractional position advancing by the rate per output frame, with linear
+# interpolation. Outside values are clamped.
+MIN_PLAYBACK_RATE = 0.25
+MAX_PLAYBACK_RATE = 4.0
+# DATA blocks remembered per session for a re-splice: more than can still be
+# queued on a device
+_HISTORY_BLOCKS = 128
 
 
 def _clock() -> float:
@@ -164,6 +173,7 @@ class _Source:
     loop: bool
     key: Optional[str]
     playback: "StreamPlayback"
+    rate: float = 1.0
     completed_endpoints: set[StreamEndpoint] = field(default_factory=set)
     # matched endpoints whose session cannot begin yet (legacy guard, or a
     # lease being renewed with this source's cursor kept): a finite source that
@@ -187,7 +197,9 @@ class _EndpointSession:
     started_at: float = 0.0  # _clock() when its timeline began
     # fixed for the session's whole life; None = Stream Gen 1
     identity: Optional[StreamSessionIdentity] = None
-    cursors: dict[str, int] = field(default_factory=dict)
+    # each source's read position in source frames; fractional while its
+    # playback rate is not 1 (sdk-multi-stream.md §5.11)
+    cursors: dict[str, float] = field(default_factory=dict)
     # frames_sent when each source joined (re-splice: sources that joined after
     # the rebuilt point start over)
     joined: dict[str, int] = field(default_factory=dict)
@@ -202,6 +214,10 @@ class _EndpointSession:
     data_blocks_sent: int = 0
     last_begin_at: float = 0.0
     last_data_at: Optional[float] = None
+    # recent DATA blocks: (first output frame, frames, {source: (read
+    # position at the block start, rate)}). A re-splice rewinds each source by
+    # what these blocks advanced it, not by block count x block length.
+    history: deque = field(default_factory=lambda: deque(maxlen=_HISTORY_BLOCKS))
 
 
 class StreamPlayback:
@@ -217,6 +233,7 @@ class StreamPlayback:
         event_gain: float = 1.0,
         pan: float,
         loop: bool,
+        playback_rate: float = 1.0,
     ) -> None:
         self._hub = hub
         self.id = source_id
@@ -229,6 +246,7 @@ class StreamPlayback:
         self._gain = gain
         self._pan = pan
         self._loop = loop
+        self._playback_rate = playback_rate
 
     @property
     def status(self) -> PlaybackStatus:
@@ -275,6 +293,20 @@ class StreamPlayback:
     def pan(self, value: float) -> None:
         self._pan = _clamp(float(value), -1.0, 1.0)
         self._hub._set_source_property(self.id, "pan", self._pan)
+
+    @property
+    def playback_rate(self) -> float:
+        """Playback rate of the source (0.25..4, default 1; outside values are
+        clamped). Frequency and length change together: 2 = twice the
+        frequency and half the length. A change takes effect from the next
+        mix block and the read position carries on without a jump
+        (contracts sdk-multi-stream.md §5.11)."""
+        return self._playback_rate
+
+    @playback_rate.setter
+    def playback_rate(self, value: float) -> None:
+        self._playback_rate = clamp_playback_rate(value)
+        self._hub._set_source_property(self.id, "rate", self._playback_rate)
 
     @property
     def loop(self) -> bool:
@@ -363,6 +395,7 @@ class StreamHub:
         loop: bool = False,
         target: str = "",
         key: Optional[str] = None,
+        playback_rate: float = 1.0,
     ) -> StreamPlayback:
         """Register a finite or looping PCM16 source and return its handle.
 
@@ -371,7 +404,8 @@ class StreamHub:
         the app gain); ``clip_gain`` is the material strength (0..1, default
         1 = no kit). The source PCM is scaled by
         ``clamp(clip_gain × event_gain × gain, 0, 1)``; the playback's ``gain``
-        changes only the call's factor.
+        changes only the call's factor. ``playback_rate`` is clamped to
+        0.25..4 (frequency and length change together).
         """
         normalized = _normalize_pcm16(pcm, sample_rate=sample_rate, channels=channels)
         if not normalized:
@@ -382,6 +416,7 @@ class StreamHub:
         event_gain_value = max(0.0, float(event_gain))
         pan_value = _clamp(float(pan), -1.0, 1.0)
         loop_value = bool(loop)
+        rate_value = clamp_playback_rate(playback_rate)
         playback = StreamPlayback(
             self,
             source_id,
@@ -390,6 +425,7 @@ class StreamHub:
             event_gain=event_gain_value,
             pan=pan_value,
             loop=loop_value,
+            playback_rate=rate_value,
         )
         source = _Source(
             id=source_id,
@@ -400,6 +436,7 @@ class StreamHub:
             loop=loop_value,
             key=key,
             playback=playback,
+            rate=rate_value,
         )
         with self._lock:
             if self._closed:
@@ -886,7 +923,7 @@ class StreamHub:
             if identity is None:
                 continue
             position = played
-            cursors: dict[str, int] = {}
+            cursors: dict[str, float] = {}
             for other_id, cursor in session.cursors.items():
                 other = self._sources.get(other_id)
                 if (
@@ -896,10 +933,9 @@ class StreamHub:
                 ):
                     cursors[other_id] = 0  # starts at the rebuilt point
                     continue
-                rewound = cursor - back
-                if rewound < 0:
-                    rewound = rewound % other.frames if other.loop and other.frames else 0
-                cursors[other_id] = rewound
+                cursors[other_id] = _position_at(
+                    session, other, cursor, position, back
+                )
             self._sessions.pop(endpoint)
             self._end_session_locked(session)
             rebuilt = _EndpointSession(
@@ -1013,7 +1049,11 @@ class StreamHub:
                 continue
             if source.loop and source.frames:
                 return CHUNK_FRAMES
-            maximum = max(maximum, source.frames - cursor)
+            remaining = source.frames - cursor
+            if remaining > 0 and (source.rate != 1.0 or cursor != int(cursor)):
+                # output frames until the read position reaches the end
+                remaining = math.ceil(remaining / source.rate)
+            maximum = max(maximum, int(remaining))
         return min(CHUNK_FRAMES, max(0, maximum))
 
     def _mix_locked(
@@ -1021,6 +1061,8 @@ class StreamHub:
     ) -> tuple[bytes, set[str]]:
         mixed = [0.0] * (frames * CHANNELS)
         finished: set[str] = set()
+        starts: dict[str, tuple[float, float]] = {}
+        session.history.append((session.frames_sent, frames, starts))
         for source_id, initial_cursor in list(session.cursors.items()):
             source = self._sources.get(source_id)
             if source is None or source.frames == 0:
@@ -1038,7 +1080,18 @@ class StreamHub:
             step_r = (right_gain - right0) / frames
             ramp = step_l != 0.0 or step_r != 0.0
             pcm = source.pcm
-            cursor = initial_cursor
+            rate = source.rate  # fixed for this block (§5.11)
+            starts[source_id] = (initial_cursor, rate)
+            if rate != 1.0 or initial_cursor != int(initial_cursor):
+                cursor = _mix_resampled(
+                    mixed, source, initial_cursor, rate, frames,
+                    left0, right0, left_gain, right_gain, step_l, step_r, ramp,
+                )
+                session.cursors[source_id] = cursor
+                if not source.loop and cursor >= source.frames:
+                    finished.add(source_id)
+                continue
+            cursor = int(initial_cursor)
             for frame in range(frames):
                 if cursor >= source.frames:
                     if source.loop:
@@ -1098,6 +1151,97 @@ class StreamHub:
         BEGIN."""
         latest = self._last_legacy_end_at.get(endpoint)
         return latest is not None and _clock() - latest < LEGACY_END_TO_BEGIN_GUARD
+
+
+def clamp_playback_rate(value: float) -> float:
+    """A playback rate in 0.25..4 (NaN = 1)."""
+    value = float(value)
+    if math.isnan(value):
+        return 1.0
+    return _clamp(value, MIN_PLAYBACK_RATE, MAX_PLAYBACK_RATE)
+
+
+def _mix_resampled(
+    mixed: list[float],
+    source: _Source,
+    position: float,
+    rate: float,
+    frames: int,
+    left0: float,
+    right0: float,
+    left_gain: float,
+    right_gain: float,
+    step_l: float,
+    step_r: float,
+    ramp: bool,
+) -> float:
+    """Add ``frames`` output frames of ``source`` read from ``position`` at
+    ``rate`` (linear interpolation of the two neighbouring frames) and return
+    the read position after them. A loop wraps by the source length and
+    interpolates its last frame into its first; a finite source stops at its
+    end and never interpolates past its last frame."""
+    pcm = source.pcm
+    total = source.frames
+    loop = source.loop
+    for frame in range(frames):
+        if position >= total:
+            if not loop:
+                break
+            position = math.fmod(position, total)
+        i0 = int(position)
+        frac = position - i0
+        b0 = i0 * CHANNELS
+        if frac == 0.0:
+            left = pcm[b0]
+            right = pcm[b0 + 1]
+        else:
+            i1 = i0 + 1 if i0 + 1 < total else (0 if loop else i0)
+            b1 = i1 * CHANNELS
+            left = pcm[b0] + (pcm[b1] - pcm[b0]) * frac
+            right = pcm[b0 + 1] + (pcm[b1 + 1] - pcm[b0 + 1]) * frac
+        if ramp:
+            gl = left0 + step_l * (frame + 1)
+            gr = right0 + step_r * (frame + 1)
+        else:
+            gl, gr = left_gain, right_gain
+        mixed[frame * CHANNELS] += left * gl
+        mixed[frame * CHANNELS + 1] += right * gr
+        position += rate
+    return position
+
+
+def _position_at(
+    session: _EndpointSession,
+    source: _Source,
+    cursor: float,
+    position: int,
+    back: int,
+) -> float:
+    """``source``'s read position at output frame ``position`` of ``session``
+    (re-splice, §6.14): from the DATA block that holds that frame, by what the
+    source advanced inside it. Without a record of it (a session continued
+    from kept cursors), ``back`` output frames at the current rate."""
+    at: Optional[float] = None
+    for start, frames, starts in reversed(session.history):
+        if start <= position < start + frames:
+            begun = starts.get(source.id)
+            if begun is not None:
+                at = begun[0] + begun[1] * (position - start)
+            break
+        if start + frames <= position:
+            break
+    if at is None:
+        at = cursor - back * source.rate
+    total = source.frames
+    if source.loop and total:
+        at = at % total
+    elif at < 0:
+        at = 0
+    elif at > total:
+        at = total
+    if at == int(at):
+        return int(at)
+    return at
 
 
 def _mode_of(result: EndpointModeResult) -> Union[EndpointStreamMode, DeferredReason]:

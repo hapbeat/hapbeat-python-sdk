@@ -172,6 +172,7 @@ hb = hapbeat.connect(app_name="MyApp", kit="kits/my-kit")
 hb.play("sample-kit.sine_100hz")     # command -> device plays its installed clip
 rain = hb.play("rain.loop")  # clip -> returns a StreamPlayback
 rain.pan = -0.5
+rain.playback_rate = 1.5     # 0.25..4: frequency and length change together
 rain.stop()                  # stops only this logical source
 ```
 

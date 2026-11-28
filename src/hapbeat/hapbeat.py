@@ -367,6 +367,7 @@ class Hapbeat:
         target: Optional[str] = None,
         target_time_us: int = 0,
         pan: float = 0.0,
+        playback_rate: float = 1.0,
     ) -> Union[StreamPlayback, bool]:
         """Play a haptic event by id. The EventMap decides the mode.
 
@@ -383,12 +384,18 @@ class Hapbeat:
         ``pan`` is the left/right balance (-1 left, 0 centre, +1 right).
         ``target_time_us`` applies to command mode only. ``pan`` applies to
         both modes; clip-mode balance is mixed into the endpoint PCM.
+        ``playback_rate`` (0.25..4, default 1) applies to clip mode only: the
+        clip's frequency and length change together (2 = twice the frequency,
+        half the length). A command event's installed clip ignores it.
         """
         ev = self.event_map.get(event_id) if self.event_map else None
         target_eff = self._effective_target(ev, target)
 
         if ev is not None and ev.streaming:
-            return self.play_clip(event_id, gain, target=target_eff, pan=pan)
+            return self.play_clip(
+                event_id, gain, target=target_eff, pan=pan,
+                playback_rate=playback_rate,
+            )
 
         pkt = protocol.build_play(
             self._next_seq(),
@@ -586,6 +593,7 @@ class Hapbeat:
         target: Optional[str] = None,
         pan: float = 0.0,
         loop: Optional[bool] = None,
+        playback_rate: float = 1.0,
     ) -> Union[StreamPlayback, bool]:
         """Stream a clip-mode event's WAV to the device.
 
@@ -594,7 +602,9 @@ class Hapbeat:
         ``gain`` is the app-side multiplier as in :meth:`play`; the source's
         PCM is scaled by ``clamp(clip_gain × event gain × gain, 0, 1)``. The
         returned playback's ``gain`` is the call's ``gain`` only: changing it
-        later keeps the clip_gain and the event gain.
+        later keeps the clip_gain and the event gain. ``playback_rate``
+        (0.25..4, default 1; outside values are clamped) resamples the clip:
+        frequency and length change together.
         """
         ev = self.event_map.get(event_id) if self.event_map else None
         if ev is None or not ev.clip:
@@ -612,6 +622,7 @@ class Hapbeat:
             event_gain=ev.gain,
             pan=max(-1.0, min(1.0, float(pan))),
             loop=ev.loop if loop is None else loop,
+            playback_rate=playback_rate,
             target=self._effective_target(ev, target),
             key=event_id,
         )
@@ -624,6 +635,7 @@ class Hapbeat:
         target: Optional[str] = None,
         pan: float = 0.0,
         loop: bool = False,
+        playback_rate: float = 1.0,
     ) -> Union[StreamPlayback, bool]:
         """Stream an arbitrary PCM16 WAV file (not from a manifest)."""
         try:
@@ -638,6 +650,7 @@ class Hapbeat:
             gain=max(0.0, float(gain)),
             pan=max(-1.0, min(1.0, float(pan))),
             loop=loop,
+            playback_rate=playback_rate,
             target=self._resolve_target(target),
         )
 
@@ -651,6 +664,7 @@ class Hapbeat:
         pan: float = 0.0,
         loop: bool = False,
         target: Optional[str] = None,
+        playback_rate: float = 1.0,
     ) -> StreamPlayback:
         """Register an ad-hoc PCM16 source in the shared endpoint mixer.
 
@@ -664,6 +678,7 @@ class Hapbeat:
             gain=max(0.0, float(gain)),
             pan=max(-1.0, min(1.0, float(pan))),
             loop=loop,
+            playback_rate=playback_rate,
             target=self._resolve_target(target),
         )
 

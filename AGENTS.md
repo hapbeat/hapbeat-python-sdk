@@ -159,14 +159,14 @@ bind_port=0, kit=None, haptics=None, clip_base=None, stream_send_ahead=0.15,
 unicast=True, device_ttl=None) -> Hapbeat`
 
 `Hapbeat`:
-- `play(event_id, gain=1.0, *, target=None, target_time_us=0, pan=0) -> bool | StreamPlayback` — `gain` is the app gain (0 or more)
+- `play(event_id, gain=1.0, *, target=None, target_time_us=0, pan=0, playback_rate=1.0) -> bool | StreamPlayback` — `gain` is the app gain (0 or more); `playback_rate` applies to clip events only
 - `stop(event_id, *, target=None) -> bool`
 - `stop_all(*, target=None) -> bool`
 - `ping() -> bool`
 - `connect_status(*, connected=True) -> bool`
-- `play_clip(event_id, gain=1.0, *, target=None, pan=0, loop=None) -> StreamPlayback | False`
-- `play_clip_file(path, gain=1.0, *, target=None, pan=0, loop=False) -> StreamPlayback | False`
-- `stream_pcm(pcm: bytes, *, sample_rate=16000, channels=1, gain=1.0, pan=0, loop=False, target=None) -> StreamPlayback`
+- `play_clip(event_id, gain=1.0, *, target=None, pan=0, loop=None, playback_rate=1.0) -> StreamPlayback | False`
+- `play_clip_file(path, gain=1.0, *, target=None, pan=0, loop=False, playback_rate=1.0) -> StreamPlayback | False`
+- `stream_pcm(pcm: bytes, *, sample_rate=16000, channels=1, gain=1.0, pan=0, loop=False, target=None, playback_rate=1.0) -> StreamPlayback`
 - `preload_clips()`
 - `discover(timeout=1.0) -> list[Device]`, `devices` (property)
 - `open()` / `close()` / context manager
@@ -193,7 +193,13 @@ the phone targets — not the device's UDP 7700.
 - PCM16 sources are normalized to **16 kHz stereo**. Multiple sources may run
   concurrently; matching sources are mixed into one wire session per endpoint.
 - `StreamPlayback` owns source-local status / deferred reason / gain / pan /
-  loop / idempotent stop. Its `gain` is the call's gain (0 or more, no upper
+  playback_rate / loop / idempotent stop. `playback_rate` (0.25..4, default 1,
+  clamped) resamples the source: frequency and length change together (2 =
+  twice the frequency, half the length). The mixer reads at a fractional
+  position with linear interpolation; at 1 the output is bit-identical to a
+  plain copy. A change applies from the next mix block without a position
+  jump. It never applies to a command event (the device plays its installed
+  clip). Its `gain` is the call's gain (0 or more, no upper
   limit); the clip's `clip_gain` and the haptic file's `event_gain` are fixed,
   so a later `playback.gain = x` keeps them: the source PCM is scaled by
   `clamp(clip_gain × event_gain × gain, 0, 1)` (a NaN / infinite product is 0). Stopping one source does not stop siblings.
