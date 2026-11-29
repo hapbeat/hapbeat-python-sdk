@@ -128,3 +128,36 @@ def test_play_pan_reaches_the_wire(fake_client):
         assert abs(pan - 0.5) < 1e-6
     finally:
         hb.close()
+
+def test_gain_has_no_upper_cap_and_is_the_same_for_play_and_stream(fake_client):
+    """PLAY and a stream carry the same gain: >= 0 as is, NaN / inf / < 0 as 0."""
+    import math
+    import struct
+
+    from hapbeat import protocol
+    from hapbeat.stream import send_gain
+
+    assert send_gain(1.5) == 1.5
+    assert send_gain(0.5) == 0.5
+    assert send_gain(-0.2) == 0.0
+    assert send_gain(math.nan) == 0.0
+    assert send_gain(math.inf) == 0.0
+
+    hb = hapbeat_mod.Hapbeat(keepalive=False).open()
+    try:
+        hb.play("kit.evt", 1.5)
+        packet, _addr = hb._client.sent[-1]
+        cmd, _seq, payload = protocol.parse_packet(packet)
+        assert cmd == protocol.CMD_PLAY
+        (gain, _pan) = struct.unpack("<ff", payload[-8:])
+        assert gain == 1.5
+
+        pb = hb.stream_pcm(b"\x00\x00" * 16, gain=2.0)
+        assert pb.gain == 2.0
+        pb.gain = 3.0
+        assert pb.gain == 3.0
+        pb.gain = -1.0
+        assert pb.gain == 0.0
+        pb.stop()
+    finally:
+        hb.close()

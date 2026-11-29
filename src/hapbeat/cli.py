@@ -32,7 +32,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_play = sub.add_parser("play", help="play an event by id")
     p_play.add_argument("event_id")
-    p_play.add_argument("--gain", type=float, default=None, help="0..1 (default: kit baseline)")
+    p_play.add_argument("--gain", type=float, default=None, help=">= 0, 1 = kit strength (default: kit baseline)")
     p_play.add_argument("--pan", type=float, default=0.0,
                         help="-1 left .. 0 centre .. +1 right (default 0)")
     _add_common(p_play)

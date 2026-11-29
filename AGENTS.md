@@ -47,7 +47,7 @@ your scripts — for code, use a venv `pip install`.
 import hapbeat
 
 with hapbeat.connect(app_name="MyApp") as hb:   # context manager closes cleanly
-    hb.play("sample-kit.sine_100hz", gain=0.5)             # gain 0..1; omit to use EventMap default
+    hb.play("sample-kit.sine_100hz", gain=0.5)             # gain >= 0 (1 = kit strength); omit to use EventMap default
     hb.play("sample-kit.sine_100hz", pan=0.8)              # pan -1..+1 (left..right); command or clip
 ```
 
@@ -202,7 +202,9 @@ the phone targets — not the device's UDP 7700.
   deployed kit (the #1 cause), or `target` does not match your device (try `""`).
 - command events need the kit flashed to the device in Studio (the SDK never reads
   `install-clips/`); clip events work with no deploy.
-- `gain` is an absolute 0..1 value (the device clamps). Exception: `haptic_pad.py`
+- `gain` is an absolute value >= 0 with no upper cap (1 = the kit's strength,
+  above 1 is louder; negative / NaN / infinity become 0). Command and clip events
+  treat it the same way. Exception: `haptic_pad.py`
   `--master` is a multiplier.
 - Multi-homed PC: broadcast may exit the wrong NIC; ensure the Hapbeat LAN's NIC
   has the route.

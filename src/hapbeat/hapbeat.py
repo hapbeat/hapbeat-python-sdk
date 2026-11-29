@@ -40,6 +40,7 @@ from .stream import (
     StreamEndpoint,
     StreamHub,
     StreamPlayback,
+    send_gain,
 )
 from .stream_lease import (
     PENDING_PING_MAX_AGE,
@@ -275,7 +276,8 @@ class Hapbeat:
           event's WAV from the kit's ``stream-clips/`` over UDP.
 
         Either way the caller writes the same one-liner. ``gain`` is the wire
-        gain (0..1); when omitted, the bound :class:`EventMap` supplies the
+        gain (>= 0, no upper cap: 1 = the kit's strength, above 1 is louder;
+        the same value plays equally loud in both modes); when omitted, the bound :class:`EventMap` supplies the
         per-event default (its manifest ``intensity``), else ``1.0``.
         ``pan`` is the left/right balance (-1 left, 0 centre, +1 right).
         ``target_time_us`` applies to command mode only. ``pan`` applies to
@@ -284,7 +286,7 @@ class Hapbeat:
         ev = self.event_map.get(event_id) if self.event_map else None
         if gain is None:
             gain = ev.intensity if ev is not None else 1.0
-        gain = max(0.0, min(1.0, float(gain)))
+        gain = send_gain(gain)
         target_eff = self._effective_target(ev, target)
 
         if ev is not None and ev.streaming:
@@ -412,7 +414,7 @@ class Hapbeat:
             wav.data,
             sample_rate=wav.sample_rate,
             channels=wav.channels,
-            gain=max(0.0, min(1.0, float(gain))),
+            gain=send_gain(gain),
             pan=max(-1.0, min(1.0, float(pan))),
             loop=ev.loop if loop is None else loop,
             target=self._effective_target(ev, target),
@@ -438,7 +440,7 @@ class Hapbeat:
             wav.data,
             sample_rate=wav.sample_rate,
             channels=wav.channels,
-            gain=max(0.0, min(1.0, float(gain))),
+            gain=send_gain(gain),
             pan=max(-1.0, min(1.0, float(pan))),
             loop=loop,
             target=self._resolve_target(target),
@@ -464,7 +466,7 @@ class Hapbeat:
             pcm,
             sample_rate=sample_rate,
             channels=max(1, channels),
-            gain=max(0.0, min(1.0, float(gain))),
+            gain=send_gain(gain),
             pan=max(-1.0, min(1.0, float(pan))),
             loop=loop,
             target=self._resolve_target(target),

@@ -2,6 +2,11 @@
 
 `hapbeat-python-sdk`（import 名: `hapbeat`）の主要な変更点をまとめます。
 
+## Unreleased
+
+### 変更
+- 送る強さを 1 で頭打ちにしないようにしました（contracts の PLAY「gain の範囲」）。`play()`（command・clip の両方）、`play_clip()`・`play_clip_file()`・`stream_pcm()`、`StreamPlayback.gain` は、`send_gain()` を通して 0 以上の有限の値をそのまま使い、NaN・無限・負は 0 にします（これまで NaN は 1 になっていました）。1 = Kit で決めた大きさで、1 を超えるとそれより大きくなります。ストリームの和は従来どおりミックスのリミッターを通ります。
+
 ## 0.3.0 — stream session v2 対応・マルチホーム環境での修正
 
 **ファーム 0.5.0 以上（stream session v2）の機器へ stream するには 0.3.0 以上が必要**（0.2.0 以前の stream はファーム 0.5.0 に捨てられ振動しない。旧ファームの機器へは従来どおり送れる）。最低版の一覧は contracts `specs/stream-session-v2.md` の Minimum versions 節。

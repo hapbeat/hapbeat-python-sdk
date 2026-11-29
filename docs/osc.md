@@ -45,7 +45,7 @@ Trailing arguments are optional (sensible defaults are used).
 
 - `event_id` — string; must exist in the kit on the device.
 - `target` — device address; empty string = broadcast (all devices).
-- `gain` — float 0..1.
+- `gain` — float >= 0 (1 = the kit's strength; no upper cap).
 
 ## Example: TouchOSC as a wireless haptic remote
 

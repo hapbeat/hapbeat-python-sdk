@@ -184,7 +184,7 @@ class StreamPlayback:
 
     @gain.setter
     def gain(self, value: float) -> None:
-        self._gain = _clamp(float(value), 0.0, 1.0)
+        self._gain = send_gain(value)
         self._hub._set_source_property(self.id, "gain", self._gain)
 
     @property
@@ -268,7 +268,7 @@ class StreamHub:
         if not normalized:
             raise ValueError("pcm must contain at least one complete frame")
         source_id = uuid.uuid4().hex
-        gain_value = _clamp(float(gain), 0.0, 1.0)
+        gain_value = send_gain(gain)
         pan_value = _clamp(float(pan), -1.0, 1.0)
         loop_value = bool(loop)
         playback = StreamPlayback(
@@ -764,3 +764,15 @@ def _saturate_pcm16(value: float) -> int:
 
 def _clamp(value: float, minimum: float, maximum: float) -> float:
     return max(minimum, min(maximum, value))
+
+
+def send_gain(value: float) -> float:
+    """The gain as it goes on the wire (PLAY) or onto the mixed PCM (stream).
+
+    The value itself when it is finite and >= 0, otherwise 0. No upper cap:
+    1 = the authored strength, above 1 is louder. A PLAY and a stream at the
+    same gain play equally loud (contracts message-format.md, PLAY
+    "gain の範囲").
+    """
+    value = float(value)
+    return value if math.isfinite(value) and value >= 0.0 else 0.0

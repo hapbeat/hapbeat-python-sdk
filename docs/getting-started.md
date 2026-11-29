@@ -41,8 +41,9 @@ hb.close()
 
 - `connect()` opens a UDP broadcast socket and starts a keep-alive so the
   device OLED shows your `app_name`.
-- `play(event_id, gain)` sends a PLAY instruction. `gain` is 0..1; omit it to
-  use the kit's authored intensity.
+- `play(event_id, gain)` sends a PLAY instruction. `gain` is >= 0 with no upper
+  cap (1 = the kit's strength, above 1 is louder); omit it to use the kit's
+  authored intensity.
 
 ## Find devices
 
